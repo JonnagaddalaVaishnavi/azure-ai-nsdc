@@ -1,56 +1,114 @@
+
 import streamlit as st
 import pandas as pd
 import joblib
 
-# Load saved model and features
-model = joblib.load("titanic_model.pk1")
-model_features = joblib.load("model_features.pk1")
+# Page configuration
+st.set_page_config(
+    page_title="Titanic Predictor",
+    page_icon="🚢",
+    layout="centered"
+)
 
-st.set_page_config(page_title="Titanic Predictor", page_icon="🚢")
+# Load saved model and features
+@st.cache_resource
+def load_model():
+    model = joblib.load("titanic_model.pk1")
+    model_features = joblib.load("model_features.pk1")
+    return model, model_features
+
+model, model_features = load_model()
+
 st.title("🚢 Titanic Survival Predictor")
 st.write("Enter passenger details to predict survival probability.")
 
+# Passenger details
 col1, col2 = st.columns(2)
 
 with col1:
     pclass = st.selectbox("Passenger Class", [1, 2, 3], index=2)
     sex = st.radio("Sex", ["male", "female"])
     age = st.slider("Age", 0.0, 80.0, 28.0)
-    embarked = st.selectbox("Embarkation Port", ["Southampton", "Cherbourg", "Queenstown"])
+    embarked = st.selectbox(
+        "Embarkation Port",
+        ["Southampton", "Cherbourg", "Queenstown"]
+    )
 
 with col2:
-    fare = st.number_input("Fare Paid ($)", value=15.0, min_value=0.0)
-    sibsp = st.number_input("Siblings / Spouses aboard", value=0, min_value=0)
-    parch = st.number_input("Parents / Children aboard", value=0, min_value=0)
+    fare = st.number_input(
+        "Fare Paid ($)", value=15.0, min_value=0.0
+    )
+    sibsp = st.number_input(
+        "Siblings / Spouses aboard", value=0, min_value=0
+    )
+    parch = st.number_input(
+        "Parents / Children aboard", value=0, min_value=0
+    )
 
 if st.button("Predict Survival", type="primary"):
-    # Replicate notebook feature engineering
-    is_alone = 1 if (sibsp == 0 and parch == 0) else 0
-    is_male = 1 if sex == "male" else 0
-    is_adult_male = 1 if (is_male and age >= 16) else 0
 
+    # Feature engineering
+    is_male = 1 if sex == "male" else 0
+    is_alone = 1 if sibsp == 0 and parch == 0 else 0
+    is_adult_male = 1 if is_male and age >= 16 else 0
+
+    # Input features
     input_data = {
-        'pclass': pclass,
-        'age': age,
-        'sibsp': sibsp,
-        'parch': parch,
-        'fare': fare,
-        'adult_male': is_adult_male,
-        'alone': is_alone,
-        'sex_male': sex == "male",
-        'embarked_Q': embarked == "Queenstown",
-        'embarked_S': embarked == "Southampton",
-        'who_man': (sex == "male" and age >= 16),
-        'who_woman': (sex == "female" and age >= 16)
+        "pclass": pclass,
+        "age": age,
+        "sibsp": sibsp,
+        "parch": parch,
+        "fare": fare,
+        "adult_male": is_adult_male,
+        "alone": is_alone,
+        "sex_male": is_male,
+        "embarked_Q": 1 if embarked == "Queenstown" else 0,
+        "embarked_S": 1 if embarked == "Southampton" else 0,
+        "who_man": 1 if sex == "male" and age >= 16 else 0,
+        "who_woman": 1 if sex == "female" and age >= 16 else 0
     }
 
-    # Match exact training order
-    input_df = pd.DataFrame([input_data])[model_features]
+    # Create DataFrame
+    input_df = pd.DataFrame([input_data])
 
-    prediction = model.predict(input_df)[0]
-    prob_survived = model.predict_proba(input_df)[0][1]
+    # Ensure all model features exist
+    for feature in model_features:
+        if feature not in input_df.columns:
+            input_df[feature] = 0
 
-    st.divider()
+    # Keep exact training feature order
+    input_df = input_df[model_features]
+
+    try:
+        # Prediction
+        prediction = model.predict(input_df)[0]
+        probabilities = model.predict_proba(input_df)[0]
+
+        # Find probability corresponding to survival class 1
+        survival_index = list(model.classes_).index(1)
+        prob_survived = probabilities[survival_index]
+
+        st.divider()
+
+        if prediction == 1:
+            st.success(
+                f"🎉 Survived! Survival Chance: "
+                f"{prob_survived * 100:.1f}%"
+            )
+        else:
+            st.error(
+                f"Did not survive. Survival Chance: "
+                f"{prob_survived * 100:.1f}%"
+            )
+
+        st.progress(float(prob_survived))
+        st.write(
+            f"**Survival Probability:** {prob_survived * 100:.1f}%"
+        )
+
+    except Exception as e:
+        st.error(f"Prediction error: {e}")
+
     if prediction == 1:
         st.success(f"**Survived!** Survival Chance: **{prob_survived * 100:.1f}%**")
     else:
